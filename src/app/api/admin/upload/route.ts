@@ -6,6 +6,7 @@ import { logAudit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/admin-guard";
 import { invalidatePricingDataCache } from "@/lib/pricing-data-cache";
 import { isUuid, validProfileId } from "@/lib/validators";
+import { assertZipIsSane, isZip } from "@/lib/excel/zip-guard";
 
 export const runtime = "nodejs";
 
@@ -15,8 +16,10 @@ export async function POST(req: NextRequest) {
   const guard = await requireAdmin();
   if (!guard.ok) return guard.res;
 
-  const form = await req.formData();
-  const file = form.get("file") as File | null;
+  const form = await req.formData().catch(() => null);
+  if (!form) return NextResponse.json({ error: "Invalid upload" }, { status: 400 });
+  const fileEntry = form.get("file");
+  const file = fileEntry instanceof File ? fileEntry : null;
   const regionId = form.get("regionId") as string | null;
 
   if (!file) return NextResponse.json({ error: "No file" }, { status: 400 });
@@ -64,6 +67,9 @@ export async function POST(req: NextRequest) {
   let parseResult: ReturnType<typeof parsePsbWorkbook>;
   try {
     const buffer = Buffer.from(await file.arrayBuffer());
+    // .xlsx only (a zip), and not one that unpacks to something huge.
+    if (!isZip(buffer)) throw new Error("Not a valid .xlsx file");
+    assertZipIsSane(buffer);
     parseResult = parsePsbWorkbook(buffer, file.name);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

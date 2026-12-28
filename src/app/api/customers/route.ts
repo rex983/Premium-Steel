@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { rejectIfViewingAs } from "@/lib/session/view-as";
 import { getActiveIdentity } from "@/lib/session/active-identity";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { sanitizeSearchInput, validProfileId } from "@/lib/validators";
+import { MAX_NOTES, sanitizeSearchInput, textField, validProfileId } from "@/lib/validators";
 
 export async function GET(req: NextRequest) {
   const identity = await getActiveIdentity();
@@ -35,10 +35,23 @@ export async function POST(req: NextRequest) {
   const identity = await getActiveIdentity();
   if (!identity) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const body = await req.json();
-  const { name, email, phone, address, city, state, zip, notes } = body as Record<string, string>;
-  if (!name?.trim()) {
+  const body = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+  const name = textField(body.name);
+  if (!name) {
     return NextResponse.json({ error: "Name required" }, { status: 400 });
+  }
+  const fields = {
+    email: textField(body.email),
+    phone: textField(body.phone),
+    address: textField(body.address),
+    city: textField(body.city),
+    state: textField(body.state),
+    zip: textField(body.zip),
+    notes: textField(body.notes, MAX_NOTES),
+  };
+  // Text only, within the length limits (textField returns undefined otherwise).
+  if (Object.values(fields).some((v) => v === undefined)) {
+    return NextResponse.json({ error: "Invalid customer details" }, { status: 400 });
   }
 
   const validUuid = validProfileId(identity.profileId);
@@ -47,9 +60,8 @@ export async function POST(req: NextRequest) {
   const { data, error } = await supabase
     .from("psb_customers")
     .insert({
-      name, email: email || null, phone: phone || null,
-      address: address || null, city: city || null, state: state || null, zip: zip || null,
-      notes: notes || null,
+      name,
+      ...fields,
       created_by: validUuid,
     })
     .select()

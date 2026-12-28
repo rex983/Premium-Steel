@@ -61,11 +61,10 @@ npm run test:all      # all four, in order
 
 1. Deploy to Vercel — envs from `.env.example` (fill `SUPABASE_SERVICE_ROLE_KEY`,
    `AUTH_SECRET`, `AUTH_GOOGLE_ID/SECRET`, `AUTH_URL` → prod URL).
-2. Verify the deployed URL matches the one embedded in
-   `supabase/launcher-integration.sql` (currently `premium-steel-umber.vercel.app`).
-   Update the SQL if it differs.
-3. Apply `supabase/launcher-integration.sql` against the shared Supabase project.
-4. Confirm the tile appears in BBD Launcher for admin role.
+2. Register the app in the BBD Launcher (Admin → Apps: tile, SSO audience
+   `psb-pricing`, who may open it). The old one-off
+   `supabase/launcher-integration.sql` is gone; the launcher owns this now.
+3. Confirm the tile appears in BBD Launcher.
 
 ## Status
 

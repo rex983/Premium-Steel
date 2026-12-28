@@ -104,11 +104,9 @@ src/
 
 ## Launcher integration
 
-Apply `supabase/launcher-integration.sql` against the shared Supabase project
-AFTER psb-pricing is deployed (update the URL inside that file first). It:
-1. Inserts a tile into `launcher_apps`
-2. Grants `admin` role access via `launcher_role_app_access`
-3. Registers `Premium Steel Buildings` in `manufacturer_config` for deposit/contact tracking
+The app is registered in the BBD Launcher itself (Admin → Apps: tile, SSO
+audience `psb-pricing`, access). Sign-in goes through the launcher kit in
+`src/lib/launcher-kit` (synced from the launcher repo; don't edit it here).
 
 ## How to bootstrap
 

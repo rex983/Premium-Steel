@@ -3,6 +3,7 @@ import { rejectIfViewingAs } from "@/lib/session/view-as";
 import { getActiveIdentity } from "@/lib/session/active-identity";
 import { assertQuoteReadable, assertQuoteWritable } from "@/lib/session/authorize-quote";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { isUuid, MAX_NOTES, textField } from "@/lib/validators";
 
 const ALLOWED_PATCH_FIELDS = [
   "status",
@@ -64,13 +65,35 @@ export async function PATCH(
   const denied = assertQuoteWritable(existing, identity);
   if (denied) return denied;
 
-  const body = await req.json();
+  const body = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const update: Record<string, unknown> = {};
   for (const f of ALLOWED_PATCH_FIELDS) {
-    if (f in body) update[f] = body[f];
+    if (!(f in body)) continue;
+    const raw = body[f];
+    if (f === "status") {
+      if (typeof raw !== "string" || !VALID_STATUS.includes(raw)) {
+        return NextResponse.json({ error: "Invalid status" }, { status: 400 });
+      }
+      update.status = raw;
+    } else if (f === "customer_id") {
+      if (raw !== null && !isUuid(raw)) {
+        return NextResponse.json({ error: "Invalid customer ID" }, { status: 400 });
+      }
+      update.customer_id = raw;
+    } else if (f === "valid_until") {
+      if (raw !== null && (typeof raw !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw))) {
+        return NextResponse.json({ error: "Invalid valid_until" }, { status: 400 });
+      }
+      update.valid_until = raw;
+    } else {
+      // Text only, within the length limits: these are printed on the PDF.
+      const v = textField(raw, f === "notes" ? MAX_NOTES : undefined);
+      if (v === undefined) return NextResponse.json({ error: `Invalid ${f}` }, { status: 400 });
+      update[f] = v;
+    }
   }
-  if (update.status && !VALID_STATUS.includes(update.status as string)) {
-    return NextResponse.json({ error: "Invalid status" }, { status: 400 });
+  if (Object.keys(update).length === 0) {
+    return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
   }
   if (update.status === "sent") {
     update.sent_at = new Date().toISOString();

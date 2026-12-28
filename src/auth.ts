@@ -12,6 +12,7 @@ import {
   type SignInResult,
 } from "@/lib/launcher-kit/session";
 import type { UserRole, Office, Department, ViewAs } from "@/types/auth";
+import { passwordLoginLocked, recordPasswordFailure } from "@/lib/password-throttle";
 
 /**
  * Carried on the same user object from authorize() (act) and the signIn
@@ -89,11 +90,14 @@ if (bootstrapAdminEmail()) {
         const password = typeof credentials?.password === "string" ? credentials.password : "";
         const adminEmail = bootstrapAdminEmail();
         if (!adminEmail || !email || !password) return null;
+        // Too many wrong passwords lately: refuse without checking this one.
+        if (passwordLoginLocked()) return null;
 
         const adminPw = (process.env.ADMIN_PASSWORD || "").trim();
         if (email === adminEmail && constantTimeEqual(password, adminPw)) {
           return { id: email, email, name: null, image: null };
         }
+        recordPasswordFailure();
         // Everyone else must authenticate via Google or the launcher SSO token.
         return null;
       },

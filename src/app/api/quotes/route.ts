@@ -7,8 +7,11 @@ import { getCurrentPricingData } from "@/lib/pricing-data-cache";
 import { priceBuilding } from "@/lib/pricing/engine";
 import type { BuildingConfig } from "@/lib/pricing/types";
 import type { PSBPricingMatrices } from "@/types/pricing";
-import { isUuid, sanitizeSearchInput, validProfileId } from "@/lib/validators";
+import { isUuid, MAX_NOTES, sanitizeSearchInput, textField, validProfileId } from "@/lib/validators";
 import { accessibleRegionIds, canSessionAccessRegionId } from "@/lib/region-access";
+
+/** Largest calculator config (as JSON) stored with a quote. */
+const MAX_CONFIG_JSON = 50_000;
 
 export async function GET(req: NextRequest) {
   const identity = await getActiveIdentity();
@@ -69,13 +72,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = await req.json();
+  const body = (await req.json().catch(() => null)) ?? {};
   const {
     regionId,
     config,
-    customer,
+    customer: rawCustomer,
     customerId,
-    notes,
+    notes: rawNotes,
   } = body as {
     regionId: string;
     config: BuildingConfig;
@@ -93,6 +96,27 @@ export async function POST(req: NextRequest) {
   if (!isUuid(regionId)) {
     return NextResponse.json({ error: "Invalid region ID" }, { status: 400 });
   }
+  // The config is stored with the quote: an object of calculator inputs, not
+  // an arbitrary blob.
+  if (typeof config !== "object" || Array.isArray(config) || JSON.stringify(config).length > MAX_CONFIG_JSON) {
+    return NextResponse.json({ error: "Invalid config" }, { status: 400 });
+  }
+  // Customer details and notes are stored and printed on the PDF: text only,
+  // within the length limits.
+  const notes = textField(rawNotes, MAX_NOTES);
+  const rc = (rawCustomer && typeof rawCustomer === "object" ? rawCustomer : {}) as Record<string, unknown>;
+  const customer = {
+    name: textField(rc.name),
+    email: textField(rc.email),
+    phone: textField(rc.phone),
+    address: textField(rc.address),
+    city: textField(rc.city),
+    state: textField(rc.state),
+    zip: textField(rc.zip),
+  };
+  if (notes === undefined || Object.values(customer).some((v) => v === undefined)) {
+    return NextResponse.json({ error: "Invalid customer details or notes" }, { status: 400 });
+  }
 
   if (!(await canSessionAccessRegionId(identity.role, identity.office, regionId))) {
     return NextResponse.json({ error: "Region not available" }, { status: 403 });
@@ -107,6 +131,17 @@ export async function POST(req: NextRequest) {
   }
   if (typeof config.height !== "number" || config.height < 6 || config.height > 20) {
     return NextResponse.json({ error: "Invalid height" }, { status: 400 });
+  }
+
+  // Rates the rep can set (discount, tax, deposit) are fractions: never
+  // negative, never above 100%, never a non-number.
+  const rates = config as unknown as Record<string, unknown>;
+  for (const key of ["manualDiscount", "taxPct", "depositPct", "additionalDepositPct"]) {
+    const v = rates[key];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1) {
+      return NextResponse.json({ error: `Invalid ${key}` }, { status: 400 });
+    }
   }
 
   const supabase = createAdminClient();
@@ -142,7 +177,7 @@ export async function POST(req: NextRequest) {
 
   // Resolve customer
   let resolvedCustomerId: string | null = customerId || null;
-  let customerSnapshot = customer ?? {};
+  let customerSnapshot: Record<string, string | null | undefined> = customer;
 
   if (resolvedCustomerId) {
     if (!isUuid(resolvedCustomerId)) {
@@ -157,7 +192,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Customer not found" }, { status: 404 });
     }
     customerSnapshot = cust;
-  } else if (customer?.name) {
+  } else if (customer.name) {
     const { data: newCust, error: custErr } = await supabase
       .from("psb_customers")
       .insert({
